@@ -915,7 +915,10 @@ async function loadDashboardData(){
   let mesasAll=[];try{mesasAll=await db.mesas.toArray();}catch(_){}
   const mesasClosed=mesasAll.filter(m=>m.status==='cerrada'&&m.abierta_at&&m.cerrada_at&&m.cerrada_at>=from&&m.cerrada_at<=to&&m.cerrada_at>m.abierta_at);
   const mesasOpen=mesasAll.filter(m=>m.status==='abierta'&&m.abierta_at);
-    return{brandPay:bp,mesas:{closed:mesasClosed,open:mesasOpen},total,brandTotals:bt,payTotals:pt,chart:{labels,aa,cr,li},topProducts:top,salesCount:allSales.length,cancelledCount:rawSales.length-allSales.length,sales:recentRaw};
+    let gastosList=[];try{gastosList=(await db.gastos.toArray()).filter(g=>g.timestamp>=from&&g.timestamp<=to);}catch(_){}
+  const gastosBy={};let gastosTot=0;
+  gastosList.forEach(g=>{gastosTot+=g.monto||0;const k=BRANDS[g.marca]?g.marca:'_sin';gastosBy[k]=(gastosBy[k]||0)+(g.monto||0);});
+  return{gastos:{total:gastosTot,byBrand:gastosBy,count:gastosList.length},brandPay:bp,mesas:{closed:mesasClosed,open:mesasOpen},total,brandTotals:bt,payTotals:pt,chart:{labels,aa,cr,li},topProducts:top,salesCount:allSales.length,cancelledCount:rawSales.length-allSales.length,sales:recentRaw};
 }
 
 /* ══════════════════════════════════════════════
@@ -1722,14 +1725,17 @@ function renderDashboard(){
         <div class="stat-label">Total General</div>
         <div class="stat-amount">${fmt(d.total)}</div>
         <div class="stat-sub">${d.salesCount} venta${d.salesCount!==1?'s':''}${d.cancelledCount>0?` · ${d.cancelledCount} cancelada${d.cancelledCount!==1?'s':''}`:''}  </div>
+        ${_liloGastoQueda(d.total,(d.gastos||{}).total||0)}
       </div>
       ${Object.entries(BRANDS).map(([b,bv])=>`
         <div class="stat-card" onclick="window._liloVerCategoria('${b}')" style="cursor:pointer;transition:box-shadow .15s;" onmouseover="this.style.boxShadow='0 4px 16px rgba(0,0,0,.1)'" onmouseout="this.style.boxShadow=''">
           <div class="stat-label"><span class="stat-dot" style="background:${bv.hex}"></span>${bv.icon} ${bv.name}</div>
           <div class="stat-amount" style="color:${bv.hex}">${fmt(d.brandTotals[b]||0)}</div>
           <div class="stat-sub">${d.total>0?Math.round((d.brandTotals[b]||0)/d.total*100)+'% del total':'—'} <span style="font-size:10px;color:${bv.hex};opacity:.7;">▶ ver</span></div>
+          ${_liloGastoQueda(d.brandTotals[b]||0,((d.gastos||{}).byBrand||{})[b]||0)}
         </div>`).join('')}
     </div>
+    ${renderGastosDash(d)}
     ${renderBrandPay(d)}
     <div class="charts-grid">
       <div class="chart-card">
@@ -3198,6 +3204,26 @@ window._liloVerMetodo=async function(method){
       </div>
     </div>`);
 };
+
+/* ── Gastos en el Dashboard ── */
+function _liloGastoQueda(v,g){
+  return`<div style="border-top:1px solid var(--border);margin-top:10px;padding-top:8px;">
+    <div style="display:flex;justify-content:space-between;font-size:12px;"><span style="color:var(--t2);">Gastos</span><span style="color:${g>0?'var(--danger)':'var(--t3)'};font-weight:700;">${g>0?'− '+fmt(g):fmt(0)}</span></div>
+    <div style="display:flex;justify-content:space-between;font-size:13px;margin-top:4px;"><span style="color:var(--t2);">Queda</span><span style="color:${v-g<0?'var(--danger)':'#43A047'};font-weight:800;">${v-g<0?'− '+fmt(g-v):fmt(v-g)}</span></div>
+  </div>`;
+}
+function renderGastosDash(d){
+  const G=d&&d.gastos;if(!G)return'';
+  const tot=G.total||0;
+  const keys=[...Object.keys(BRANDS),'_sin'].filter(k=>(G.byBrand[k]||0)>0);
+  const bar=tot>0?keys.map(k=>`<div style="width:${(G.byBrand[k]/tot*100).toFixed(1)}%;background:${BRANDS[k]?.hex||'#7A6560'};"></div>`).join(''):'';
+  const legend=tot>0?keys.map(k=>`<span><b style="color:${BRANDS[k]?.hex||'var(--t3)'};">${BRANDS[k]?BRANDS[k].icon+' '+BRANDS[k].name:'Sin marca'}</b> ${fmt(G.byBrand[k])}</span>`).join(''):'<span style="color:var(--t3);">Sin gastos en este período</span>';
+  return`<div class="recent-card" style="margin-bottom:16px;padding:12px 16px;display:flex;align-items:center;gap:18px;flex-wrap:wrap;cursor:pointer;" onclick="navigateTo('gastos')">
+    <div style="min-width:170px;"><div style="font-size:12px;color:var(--t2);">🧾 Gastos del período</div><div style="font-size:22px;font-weight:800;color:var(--danger);">${tot>0?'− ':''}${fmt(tot)}</div><div style="font-size:11px;color:var(--t3);">${G.count} gasto${G.count!==1?'s':''}${d.total>0&&tot>0?` · ${Math.round(tot/d.total*100)}% de lo vendido`:''}</div></div>
+    <div style="flex:1;min-width:220px;">${tot>0?`<div style="display:flex;height:12px;border-radius:6px;overflow:hidden;gap:2px;">${bar}</div>`:''}<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--t2);margin-top:6px;">${legend}</div></div>
+    <div style="text-align:right;min-width:160px;"><div style="font-size:12px;color:var(--t2);">Queda (ventas − gastos)</div><div style="font-size:24px;font-weight:800;color:${(d.total||0)-tot<0?'var(--danger)':'#43A047'};">${(d.total||0)-tot<0?'− '+fmt(tot-(d.total||0)):fmt((d.total||0)-tot)}</div></div>
+  </div>`;
+}
 
 /* ── Ventas por marca y forma de pago ── */
 function renderBrandPay(d){
